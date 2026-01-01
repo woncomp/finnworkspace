@@ -2,6 +2,8 @@
 // Import the module and reference it with the alias vscode in your code below
 import * as vscode from 'vscode';
 import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { basename } from 'path';
 
 type FavItem = [string, string];
@@ -19,8 +21,89 @@ function pathExists(path: string): boolean {
 	return true;
 }
 
+function readSharedFavorites(): FavItem[] {
+	const dir = path.join(os.homedir(), '.config', 'finnworkspace');
+	const file = path.join(dir, 'favorites.json');
+	try {
+		if (!fs.existsSync(file)) return [];
+		const raw = fs.readFileSync(file, { encoding: 'utf8' });
+		const data = JSON.parse(raw) as FavItem[];
+		if (Array.isArray(data)) return data;
+	} catch (err) {
+		// ignore and return empty
+	}
+	return [];
+}
+
+function writeSharedFavorites(favs: FavItem[]): void {
+	const dir = path.join(os.homedir(), '.config', 'finnworkspace');
+	const file = path.join(dir, 'favorites.json');
+	try {
+		fs.mkdirSync(dir, { recursive: true });
+		const tmp = file + '.tmp';
+		fs.writeFileSync(tmp, JSON.stringify(favs, null, 2), { encoding: 'utf8' });
+		fs.renameSync(tmp, file);
+	} catch (err) {
+		// ignore write errors
+	}
+}
+
 function getFavorites(context: vscode.ExtensionContext): FavItem[] {
-	return context.globalState.get(KeyFavoriteWorkspaces) as FavItem[] ?? [];
+	return readSharedFavorites();
+}
+
+function getProfileName(context: vscode.ExtensionContext): string {
+	try {
+		const storagePath = context.storageUri?.fsPath;
+		if (storagePath) {
+			const parts = storagePath.split(/\\|\//);
+			const idx = parts.findIndex(p => p.toLowerCase() === 'profiles');
+			if (idx >= 0 && parts.length > idx + 1) return parts[idx + 1];
+		}
+	} catch (err) {
+		// ignore
+	}
+	try {
+		return os.userInfo().username || 'profile';
+	} catch {
+		return 'profile';
+	}
+}
+
+async function mergeOldFavorites(context: vscode.ExtensionContext) {
+	const oldFavs = context.globalState.get(KeyFavoriteWorkspaces) as FavItem[] ?? [];
+	if (!oldFavs || oldFavs.length === 0) return;
+
+	const shared = readSharedFavorites();
+	const profileName = getProfileName(context);
+
+	for (const fav of oldFavs) {
+		const [name, p] = fav;
+		if (!p) continue;
+
+		// skip if path already exists in shared
+		if (shared.find(x => x[1] === p)) continue;
+
+		let newName = name;
+		// if name conflict, append (profileName)
+		if (shared.find(x => x[0] === newName)) {
+			newName = `${name} (${profileName})`;
+			let counter = 1;
+			while (shared.find(x => x[0] === newName)) {
+				newName = `${name} (${profileName}) ${counter}`;
+				counter += 1;
+			}
+		}
+		shared.push([newName, p]);
+	}
+
+	writeSharedFavorites(shared);
+	// clear old profile-scoped data
+	try {
+		await context.globalState.update(KeyFavoriteWorkspaces, []);
+	} catch (err) {
+		// ignore
+	}
 }
 
 async function favoriteAdd(context: vscode.ExtensionContext) {
@@ -68,7 +151,7 @@ async function favoriteAdd(context: vscode.ExtensionContext) {
 	if(!result) return;
 
 	favs.push([result, pickedWorkspacePath]);
-	context.globalState.update(KeyFavoriteWorkspaces, favs);
+	writeSharedFavorites(favs);
 
 	vscode.window.showInformationMessage('Workspace added to Favorites:\n' + pickedWorkspacePath);
 }
@@ -111,7 +194,7 @@ async function favoriteRemove(context: vscode.ExtensionContext) {
 	if(!path) return;
 
 	favs = favs.filter( x => x[1] !== path);
-	context.globalState.update(KeyFavoriteWorkspaces, favs);
+	writeSharedFavorites(favs);
 
 	vscode.window.showInformationMessage('Workspace removed from Favorites:\n' + path);
 }
@@ -184,7 +267,7 @@ async function quickSwitch(context: vscode.ExtensionContext) {
 		}
 		_move_to_front(path);
 		_move_to_front(vscode.workspace.workspaceFile?.fsPath ?? "");
-		context.globalState.update(KeyFavoriteWorkspaces, favs);
+		writeSharedFavorites(favs);
 
 		let workspaceUri = vscode.Uri.file(path);
 		// Open the Workspace
@@ -195,6 +278,13 @@ async function quickSwitch(context: vscode.ExtensionContext) {
 // this method is called when your extension is activated
 // your extension is activated the very first time the command is executed
 export function activate(context: vscode.ExtensionContext) {
+	// migrate any per-profile favorites into the shared cross-profile file
+	try {
+		mergeOldFavorites(context);
+	} catch (err) {
+		// ignore migration errors
+	}
+
 	context.subscriptions.push(vscode.commands.registerCommand('finnworkspace.favoriteAdd', () => {
 		favoriteAdd(context);
 	}));
