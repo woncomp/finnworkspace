@@ -10,6 +10,7 @@ type FavItem = [string, string];
 
 const KeyFavoriteWorkspaces = 'finnworkspace.favorites';
 const LabelNoKnownWorkspace = 'No known workspace';
+const FavoritePersistFileName = 'favorites.json';
 
 function pathExists(path: string): boolean {
 	try
@@ -21,9 +22,13 @@ function pathExists(path: string): boolean {
 	return true;
 }
 
+function getUserDataFolder(): string {
+	return path.join(os.homedir(), '.config', 'finnworkspace');
+}
+
 function readSharedFavorites(): FavItem[] {
-	const dir = path.join(os.homedir(), '.config', 'finnworkspace');
-	const file = path.join(dir, 'favorites.json');
+	const dir = getUserDataFolder();
+	const file = path.join(dir, FavoritePersistFileName);
 	try {
 		if (!fs.existsSync(file)) return [];
 		const raw = fs.readFileSync(file, { encoding: 'utf8' });
@@ -36,8 +41,8 @@ function readSharedFavorites(): FavItem[] {
 }
 
 function writeSharedFavorites(favs: FavItem[]): void {
-	const dir = path.join(os.homedir(), '.config', 'finnworkspace');
-	const file = path.join(dir, 'favorites.json');
+	const dir = getUserDataFolder();
+	const file = path.join(dir, FavoritePersistFileName);
 	try {
 		fs.mkdirSync(dir, { recursive: true });
 		const tmp = file + '.tmp';
@@ -259,7 +264,7 @@ async function quickSwitch(context: vscode.ExtensionContext) {
 			for(let idx=0; idx<favs.length; idx++) {
 				let fav = favs[idx];
 				if(fav[1] != path) continue;
-	
+
 				favs.splice(idx, 1);
 				favs.splice(0, 0, fav);
 				break;
